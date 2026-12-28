@@ -21,9 +21,9 @@ function initFirebaseIfConfigured() {
       process.env.FIREBASE_PRIVATE_KEY
     ) {
       serviceAccount = {
-        projectId: process.env.FIREBASE_PROJECT_ID,
-        clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-        privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
+        projectId: String(process.env.FIREBASE_PROJECT_ID).trim().replace(/[;"']+$/g, ''),
+        clientEmail: String(process.env.FIREBASE_CLIENT_EMAIL).trim().replace(/[;"']+$/g, ''),
+        privateKey: String(process.env.FIREBASE_PRIVATE_KEY).replace(/\\n/g, '\n'),
       };
     }
 
@@ -154,8 +154,7 @@ async function sendCallEndedPush(devices, { callId, reason, callerName, callType
   const app = initFirebaseIfConfigured();
   for (const device of devices || []) {
     if (device.platform === 'android' && device.push_token && app) {
-      await admin
-        .messaging(app)
+      await getMessaging(app)
         .send({
           token: device.push_token,
           data: {
@@ -166,7 +165,7 @@ async function sendCallEndedPush(devices, { callId, reason, callerName, callType
           },
           android: { priority: 'high' },
         })
-        .catch(() => {});
+        .catch((err) => console.warn('[FCM] sendCallEndedPush error:', err?.message || err));
     }
   }
 }
@@ -176,8 +175,7 @@ async function sendNewGroupPush(devices, { lotNumber, groupTitle, conversationId
   if (!app) return;
   for (const device of devices || []) {
     if ((device.platform === 'android' || device.platform === 'web') && device.push_token) {
-      await admin
-        .messaging(app)
+      await getMessaging(app)
         .send({
           token: device.push_token,
           notification: {
@@ -196,7 +194,7 @@ async function sendNewGroupPush(devices, { lotNumber, groupTitle, conversationId
             fcmOptions: { link: `/?conv=${conversationId}` },
           },
         })
-        .catch(() => {});
+        .catch((err) => console.warn('[FCM] sendNewGroupPush error:', err?.message || err));
     }
   }
 }
@@ -213,8 +211,7 @@ async function sendGroupMessagePush(
 
   for (const device of devices || []) {
     if ((device.platform === 'android' || device.platform === 'web') && device.push_token) {
-      await admin
-        .messaging(app)
+      await getMessaging(app)
         .send({
           token: device.push_token,
           notification: { title, body },
@@ -230,7 +227,7 @@ async function sendGroupMessagePush(
             fcmOptions: { link: `/?conv=${conversationId}` },
           },
         })
-        .catch(() => {});
+        .catch((err) => console.warn('[FCM] sendGroupMessagePush error:', err?.message || err));
     }
   }
 }

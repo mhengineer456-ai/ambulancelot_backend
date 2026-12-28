@@ -7,7 +7,12 @@ const onlineSocketsByUser = new Map();
 function initCallSocket(httpServer) {
   if (ioInstance) return ioInstance;
 
-  const corsOrigin = process.env.CORS_ORIGIN || 'http://localhost:5173';
+  const rawCorsOrigin = process.env.CORS_ORIGIN || 'http://localhost:5173';
+  const corsOrigins = rawCorsOrigin
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  const corsOrigin = corsOrigins.length <= 1 ? corsOrigins[0] || '*' : corsOrigins;
   ioInstance = new Server(httpServer, {
     cors: {
       origin: corsOrigin,
