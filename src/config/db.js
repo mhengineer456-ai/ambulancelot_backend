@@ -1,13 +1,39 @@
 const mysql = require('mysql2/promise');
 const { seedUsers } = require('./seedUsers');
 
-const dbConfig = {
-  host: process.env.DB_HOST || '127.0.0.1',
-  port: Number(process.env.DB_PORT) || 3306,
-  user: process.env.DB_USER || 'root',
-  password: process.env.DB_PASSWORD || '',
-  database: process.env.DB_NAME || 'AMBULANCE DETAIL',
-};
+function resolveDbConfig() {
+  const rawUrl =
+    process.env.DB_URL ||
+    process.env.MYSQL_PUBLIC_URL ||
+    process.env.MYSQL_URL ||
+    process.env.DATABASE_URL ||
+    '';
+
+  if (rawUrl.trim()) {
+    try {
+      const parsed = new URL(rawUrl.trim());
+      return {
+        host: parsed.hostname,
+        port: Number(parsed.port) || 3306,
+        user: decodeURIComponent(parsed.username || 'root'),
+        password: decodeURIComponent(parsed.password || ''),
+        database: decodeURIComponent(parsed.pathname.replace(/^\//, '') || 'railway'),
+      };
+    } catch {
+      // Fall back to discrete DB_* env vars below
+    }
+  }
+
+  return {
+    host: process.env.DB_HOST || '127.0.0.1',
+    port: Number(process.env.DB_PORT) || 3306,
+    user: process.env.DB_USER || 'root',
+    password: process.env.DB_PASSWORD || '',
+    database: process.env.DB_NAME || 'AMBULANCE DETAIL',
+  };
+}
+
+const dbConfig = resolveDbConfig();
 
 let pool = null;
 
@@ -20,6 +46,8 @@ function getPool() {
       password: dbConfig.password,
       database: dbConfig.database,
       allowPublicKeyRetrieval: true,
+      enableKeepAlive: true,
+      keepAliveInitialDelay: 10000,
       waitForConnections: true,
       connectionLimit: 10,
       queueLimit: 0,
@@ -30,19 +58,25 @@ function getPool() {
 
 async function initializeDatabase() {
   // Connect without database first so we can auto-create the schema if missing.
-  const bootstrapConn = await mysql.createConnection({
-    host: dbConfig.host,
-    port: dbConfig.port,
-    user: dbConfig.user,
-    password: dbConfig.password,
-    allowPublicKeyRetrieval: true,
-  });
-
   try {
-    const escapedDb = dbConfig.database.replace(/`/g, '``');
-    await bootstrapConn.query(`CREATE DATABASE IF NOT EXISTS \`${escapedDb}\`;`);
-  } finally {
-    await bootstrapConn.end();
+    const bootstrapConn = await mysql.createConnection({
+      host: dbConfig.host,
+      port: dbConfig.port,
+      user: dbConfig.user,
+      password: dbConfig.password,
+      allowPublicKeyRetrieval: true,
+    });
+
+    try {
+      const escapedDb = dbConfig.database.replace(/`/g, '``');
+      await bootstrapConn.query(`CREATE DATABASE IF NOT EXISTS \`${escapedDb}\`;`);
+    } finally {
+      await bootstrapConn.end();
+    }
+  } catch (err) {
+    // On managed hosts like Railway, the target database (e.g. "railway") already exists
+    // and the user may not have global CREATE DATABASE privileges.
+    console.warn('[DB] Bootstrap database check skipped:', err.message);
   }
 
   const dbPool = getPool();
