@@ -1537,7 +1537,7 @@ router.get('/my-groups', async (req, res, next) => {
     if (cached) {
       const withUnread = await attachUnreadCounts(dbPool, user.id, cached.groups);
       res.json({ groups: withUnread });
-      if (Date.now() - cached.ts > 4000) {
+      if (Date.now() - cached.ts > 12000) {
         void syncUserLotGroups(dbPool, user).catch(() => {});
       }
       return;

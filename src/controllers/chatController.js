@@ -241,27 +241,28 @@ async function getConversationMessages(req, res, next) {
     }
 
     const pool = getPool();
-    const [convRows] = await pool.query(
-      `SELECT id, title, lot_number, group_type, created_at, updated_at
-       FROM conversations
-       WHERE id = ? AND (user_id = ? OR group_type = 'lot_group')`,
-      [id, req.user.id]
-    );
+    const [[convRows], [messages]] = await Promise.all([
+      pool.query(
+        `SELECT id, title, lot_number, group_type, created_at, updated_at
+         FROM conversations
+         WHERE id = ? AND (user_id = ? OR group_type = 'lot_group')`,
+        [id, req.user.id]
+      ),
+      pool.query(
+        `SELECT id, conversation_id, sender_user_id, sender_name, role, content,
+                deleted_for_everyone, deleted_for_user_ids, reply_to_message_id,
+                is_pinned, pinned_by, created_at
+         FROM messages
+         WHERE conversation_id = ?
+         ORDER BY id ASC`,
+        [id]
+      ),
+    ]);
     const conversation = convRows[0];
 
     if (!conversation) {
       return res.status(404).json({ error: 'NotFound', message: 'Conversation not found' });
     }
-
-    const [messages] = await pool.query(
-      `SELECT id, conversation_id, sender_user_id, sender_name, role, content,
-              deleted_for_everyone, deleted_for_user_ids, reply_to_message_id,
-              is_pinned, pinned_by, created_at
-       FROM messages
-       WHERE conversation_id = ?
-       ORDER BY id ASC`,
-      [id]
-    );
 
     const msgById = new Map();
     for (const m of messages) {
@@ -273,27 +274,64 @@ async function getConversationMessages(req, res, next) {
     }
 
     const msgIds = messages.map((m) => m.id);
+    const latestMsgId = messages.length > 0 ? messages[messages.length - 1].id : 0;
+    const isLotGroup = conversation.group_type === 'lot_group';
+
+    const reactionsPromise =
+      msgIds.length > 0
+        ? pool.query(
+            `SELECT message_id, user_id, user_name, emoji
+             FROM message_reactions
+             WHERE message_id IN (${msgIds.map(() => '?').join(', ')})
+             ORDER BY created_at ASC`,
+            msgIds
+          )
+        : Promise.resolve([[]]);
+
+    const readUpsertPromise =
+      latestMsgId > 0
+        ? pool.query(
+            `INSERT INTO conversation_reads (user_id, conversation_id, last_read_message_id)
+             VALUES (?, ?, ?)
+             ON DUPLICATE KEY UPDATE last_read_message_id = GREATEST(last_read_message_id, VALUES(last_read_message_id))`,
+            [req.user.id, id, latestMsgId]
+          )
+        : Promise.resolve();
+
+    const readerNamePromise =
+      isLotGroup && latestMsgId > 0
+        ? pool.query('SELECT full_name FROM users WHERE id = ?', [req.user.id])
+        : Promise.resolve([[]]);
+
+    const seenByPromise = isLotGroup
+      ? pool.query(
+          `SELECT cr.user_id AS userId, u.full_name AS fullName, cr.last_read_message_id AS lastReadMessageId, cr.updated_at AS seenAt
+           FROM conversation_reads cr
+           JOIN users u ON u.id = cr.user_id
+           WHERE cr.conversation_id = ? AND cr.user_id != ?
+           ORDER BY cr.last_read_message_id DESC`,
+          [id, req.user.id]
+        )
+      : Promise.resolve([[]]);
+
+    const [[reactRows], , [readerRows], [readRows]] = await Promise.all([
+      reactionsPromise,
+      readUpsertPromise,
+      readerNamePromise,
+      seenByPromise,
+    ]);
+
     const reactionsMap = new Map();
-    if (msgIds.length > 0) {
-      const ph = msgIds.map(() => '?').join(', ');
-      const [reactRows] = await pool.query(
-        `SELECT message_id, user_id, user_name, emoji
-         FROM message_reactions
-         WHERE message_id IN (${ph})
-         ORDER BY created_at ASC`,
-        msgIds
-      );
-      for (const rr of reactRows) {
-        if (!reactionsMap.has(rr.message_id)) reactionsMap.set(rr.message_id, new Map());
-        const byEmoji = reactionsMap.get(rr.message_id);
-        if (!byEmoji.has(rr.emoji)) {
-          byEmoji.set(rr.emoji, { emoji: rr.emoji, count: 0, users: [], reactedByMe: false });
-        }
-        const entry = byEmoji.get(rr.emoji);
-        entry.count += 1;
-        entry.users.push(rr.user_name);
-        if (Number(rr.user_id) === Number(req.user.id)) entry.reactedByMe = true;
+    for (const rr of reactRows) {
+      if (!reactionsMap.has(rr.message_id)) reactionsMap.set(rr.message_id, new Map());
+      const byEmoji = reactionsMap.get(rr.message_id);
+      if (!byEmoji.has(rr.emoji)) {
+        byEmoji.set(rr.emoji, { emoji: rr.emoji, count: 0, users: [], reactedByMe: false });
       }
+      const entry = byEmoji.get(rr.emoji);
+      entry.count += 1;
+      entry.users.push(rr.user_name);
+      if (Number(rr.user_id) === Number(req.user.id)) entry.reactedByMe = true;
     }
 
     const visibleMessages = messages
@@ -314,38 +352,15 @@ async function getConversationMessages(req, res, next) {
           : [],
       }));
 
-    if (messages.length > 0) {
-      const latestMsgId = messages[messages.length - 1].id;
-      await pool.query(
-        `INSERT INTO conversation_reads (user_id, conversation_id, last_read_message_id)
-         VALUES (?, ?, ?)
-         ON DUPLICATE KEY UPDATE last_read_message_id = GREATEST(last_read_message_id, VALUES(last_read_message_id))`,
-        [req.user.id, id, latestMsgId]
-      );
-    }
-
-    let seenBy = [];
-    if (conversation.group_type === 'lot_group') {
-      if (messages.length > 0) {
-        const latestMsgId = messages[messages.length - 1].id;
-        const [readerRows] = await pool.query('SELECT full_name FROM users WHERE id = ?', [req.user.id]);
-        emitToConversation(id, 'chat:read', {
-          conversationId: id,
-          userId: req.user.id,
-          fullName: readerRows[0]?.full_name || 'Member',
-          lastReadMessageId: latestMsgId,
-          seenAt: new Date().toISOString(),
-        });
-      }
-      const [readRows] = await pool.query(
-        `SELECT cr.user_id AS userId, u.full_name AS fullName, cr.last_read_message_id AS lastReadMessageId, cr.updated_at AS seenAt
-         FROM conversation_reads cr
-         JOIN users u ON u.id = cr.user_id
-         WHERE cr.conversation_id = ? AND cr.user_id != ?
-         ORDER BY cr.last_read_message_id DESC`,
-        [id, req.user.id]
-      );
-      seenBy = readRows;
+    const seenBy = isLotGroup ? readRows : [];
+    if (isLotGroup && latestMsgId > 0) {
+      emitToConversation(id, 'chat:read', {
+        conversationId: id,
+        userId: req.user.id,
+        fullName: readerRows[0]?.full_name || 'Member',
+        lastReadMessageId: latestMsgId,
+        seenAt: new Date().toISOString(),
+      });
     }
 
     res.json({ conversation, messages: visibleMessages, seenBy });

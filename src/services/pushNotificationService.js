@@ -227,7 +227,17 @@ async function sendGroupMessagePush(
             fcmOptions: { link: `/?conv=${conversationId}` },
           },
         })
-        .catch((err) => console.warn('[FCM] sendGroupMessagePush error:', err?.message || err));
+        .catch(async (err) => {
+          console.warn('[FCM] sendGroupMessagePush error:', err?.message || err);
+          if (
+            err?.code === 'messaging/registration-token-not-registered' ||
+            err?.code === 'messaging/invalid-registration-token'
+          ) {
+            await getPool()
+              .query('UPDATE user_devices SET is_active = 0 WHERE id = ?', [device.id])
+              .catch(() => {});
+          }
+        });
     }
   }
 }

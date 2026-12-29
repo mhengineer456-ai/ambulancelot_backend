@@ -287,9 +287,10 @@ async function getPurchaseOrdersByLotNumbers(lotNumbers) {
         scannerNote: (scanAppInfo && scanAppInfo.note) || '',
         items: (matchedItems.length > 0 ? matchedItems : itemList).map((it) => ({
           department: it.department || '',
-          name: it.name || it.description || '',
+          name: it.name || it.description || it.category || '',
           qty: it.qty ?? it.quantity ?? '',
           unit: it.unit || it.uom || '',
+          photoUrl: it.photoUrl || it.imageUrl || it.image || '',
         })),
       });
     }

@@ -15,7 +15,7 @@ async function startServer() {
     console.log(
       `MySQL connected (${dbConfig.host}:${dbConfig.port}, schema: "${dbConfig.database}")`
     );
-    timelineRoutes.startBackgroundLotSync(4000);
+    timelineRoutes.startBackgroundLotSync(12000);
     timelineRoutes.startScheduledDigestScheduler();
     startFcmGroupMessageBridge();
     startJobOrderSheetSync(30 * 60 * 1000);
