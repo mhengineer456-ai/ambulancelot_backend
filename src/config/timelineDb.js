@@ -10,6 +10,7 @@ function getTimelinePool() {
     }
     timelinePool = mysql.createPool({
       uri: url,
+      dateStrings: true,
       allowPublicKeyRetrieval: true,
       waitForConnections: true,
       connectionLimit: 5,
