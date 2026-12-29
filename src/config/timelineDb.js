@@ -105,8 +105,15 @@ function mapTimelineRowToGroup(row, stages) {
 function isDefaultAdminGroupMember(user) {
   const pos = String(user?.position || '').trim().toLowerCase();
   const name = String(user?.fullName || user?.full_name || '').trim().toLowerCase();
-  if (name.includes('varun goyal')) return false;
-  return pos === 'admin';
+  if (
+    name.includes('varun goyal') ||
+    name.includes('namin jain') ||
+    name.includes('sheelaguru') ||
+    name.includes('sheela guru')
+  ) {
+    return false;
+  }
+  return pos === 'admin' || pos === 'manager';
 }
 
 function getGroupMemberNames(group) {
