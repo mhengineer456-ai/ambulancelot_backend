@@ -191,6 +191,7 @@ async function sendNewGroupPush(devices, { lotNumber, groupTitle, conversationId
           android: { priority: 'high' },
           webpush: {
             headers: { Urgency: 'high' },
+            notification: { icon: '/icon-192.png', badge: '/badge-96.png' },
             fcmOptions: { link: `/?conv=${conversationId}` },
           },
         })
@@ -224,6 +225,7 @@ async function sendGroupMessagePush(
           android: { priority: 'high' },
           webpush: {
             headers: { Urgency: 'high' },
+            notification: { icon: '/icon-192.png', badge: '/badge-96.png' },
             fcmOptions: { link: `/?conv=${conversationId}` },
           },
         })
