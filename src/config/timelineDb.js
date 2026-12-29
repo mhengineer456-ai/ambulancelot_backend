@@ -102,6 +102,13 @@ function mapTimelineRowToGroup(row, stages) {
   };
 }
 
+function isDefaultAdminGroupMember(user) {
+  const pos = String(user?.position || '').trim().toLowerCase();
+  const name = String(user?.fullName || user?.full_name || '').trim().toLowerCase();
+  if (name.includes('varun goyal')) return false;
+  return pos === 'admin';
+}
+
 function getGroupMemberNames(group) {
   const names = new Set();
   const add = (val) => {
@@ -149,6 +156,7 @@ async function getMyTimelineGroups(user) {
 
   const targetName = String(user.fullName || '').trim().toLowerCase();
   const targetUsername = String(user.username || '').trim().toLowerCase();
+  const isDefaultAdmin = isDefaultAdminGroupMember(user);
   const groupsMap = new Map();
 
   for (const row of rows) {
@@ -162,7 +170,7 @@ async function getMyTimelineGroups(user) {
       String(row.primary_follow_up || '').trim().toLowerCase() === targetName ||
       String(row.support_follow_up || '').trim().toLowerCase() === targetName;
 
-    if (matchedStages.length === 0 && !isFollowUp) {
+    if (matchedStages.length === 0 && !isFollowUp && !isDefaultAdmin) {
       continue;
     }
 
@@ -600,6 +608,7 @@ module.exports = {
   getTimelinePool,
   getAllTimelineGroups,
   getGroupMemberNames,
+  isDefaultAdminGroupMember,
   getMyTimelineGroups,
   getPurchaseOrdersByLotNumbers,
   getCuttingHeadersByLotNumbers,

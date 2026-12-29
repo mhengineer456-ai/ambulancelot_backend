@@ -245,7 +245,11 @@ async function sendGroupMessagePush(
 }
 
 const { getPool } = require('../config/db');
-const { getAllTimelineGroups, getGroupMemberNames } = require('../config/timelineDb');
+const {
+  getAllTimelineGroups,
+  getGroupMemberNames,
+  isDefaultAdminGroupMember,
+} = require('../config/timelineDb');
 const { realtimeHub } = require('../utils/realtimeHub');
 
 let fcmBridgeStarted = false;
@@ -288,12 +292,13 @@ function startFcmGroupMessageBridge() {
         const lotGroup = allGroups.find((g) => g.lotNumber === lotNumber);
         if (lotGroup) {
           const memberNames = getGroupMemberNames(lotGroup);
-          const [users] = await pool.query('SELECT id, full_name, username FROM users');
+          const [users] = await pool.query('SELECT id, full_name, username, position FROM users');
           memberUserIds = users
             .filter((u) => {
               if (message.sender_user_id && Number(u.id) === Number(message.sender_user_id)) {
                 return false;
               }
+              if (isDefaultAdminGroupMember(u)) return true;
               const fn = String(u.full_name || '').trim().toLowerCase();
               const un = String(u.username || '').trim().toLowerCase();
               return (fn && memberNames.has(fn)) || (un && memberNames.has(un));

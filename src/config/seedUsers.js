@@ -50,12 +50,13 @@ const EXISTING_USERS = [
   ['ss55', 'supervisor54', '2004', 'Pintu', 'Manager', 'Morning', 'Manager'],
   ['ss56', 'supervisor55', '2005', 'Amit', 'Embroidery', 'Morning', 'Supervisor'],
   ['ss57', 'supervisor56', '2005', 'Amit', 'Printing', 'Morning', 'Supervisor'],
+  ['ss58', 'supervisor57', '2007', 'Varun Goyal', 'Admin', 'Morning', 'Admin'],
+  ['ss59', 'supervisor58', '2008', 'Md Sabir Mansuri', 'Stitching', 'Morning', 'Supervisor'],
+  ['ss60', 'supervisor59', '2009', 'Deepak', 'Manager', 'Morning', 'Manager'],
+  ['ss61', 'supervisor60', '2010', 'Sahil', 'Manager', 'Morning', 'Manager'],
 ];
 
 async function seedUsers(pool) {
-  const [countRows] = await pool.query('SELECT COUNT(*) AS count FROM users');
-  if (countRows[0].count > 0) return;
-
   const rows = EXISTING_USERS.map(([empId, username, rawPass, fullName, dept, shift, pos]) => {
     const role = ['admin', 'manager', 'head'].includes(pos.toLowerCase()) ? 'admin' : 'operator';
     return [empId, username, hashPassword(rawPass), fullName, dept, shift, pos, role];
