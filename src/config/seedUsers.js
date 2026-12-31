@@ -55,6 +55,9 @@ const EXISTING_USERS = [
   ['ss60', 'supervisor59', '2009', 'Deepak', 'Manager', 'Morning', 'Manager'],
   ['ss61', 'supervisor60', '2010', 'Sahil', 'Manager', 'Morning', 'Manager'],
   ['ss62', 'supervisor61', '2011', 'Ea', 'Ea', 'Morning', 'Manager'],
+  ['ss63', 'supervisor62', '2012', 'Vikas', 'Fabric', 'Morning', 'Supervisor'],
+  ['ss64', 'supervisor63', '2013', 'Rashmi', 'Accessory', 'Morning', 'Supervisor'],
+  ['ss65', 'supervisor64', '2014', 'Pooja', 'Accessory', 'Morning', 'Supervisor'],
 ];
 
 async function seedUsers(pool) {

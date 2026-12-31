@@ -106,6 +106,7 @@ function isDefaultAdminGroupMember(user) {
   const pos = String(user?.position || '').trim().toLowerCase();
   const dept = String(user?.department || '').trim().toLowerCase();
   const name = String(user?.fullName || user?.full_name || '').trim().toLowerCase();
+  const un = String(user?.username || '').trim().toLowerCase();
   if (
     name.includes('varun goyal') ||
     name.includes('namin jain') ||
@@ -113,6 +114,16 @@ function isDefaultAdminGroupMember(user) {
     name.includes('sheela guru')
   ) {
     return false;
+  }
+  if (
+    name === 'vikas' ||
+    name === 'rashmi' ||
+    name === 'pooja' ||
+    un === 'supervisor62' ||
+    un === 'supervisor63' ||
+    un === 'supervisor64'
+  ) {
+    return true;
   }
   return pos === 'admin' || pos === 'manager' || pos === 'ea' || dept === 'ea';
 }
