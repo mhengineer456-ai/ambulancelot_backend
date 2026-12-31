@@ -1461,6 +1461,7 @@ async function syncUserLotGroups(dbPool, user) {
         ...group,
         conversationId,
         isNew,
+        groupApprovalStatus,
         hasUpdate:
           hasUpdate ||
           hasNewPo ||
