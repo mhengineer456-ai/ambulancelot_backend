@@ -22,6 +22,12 @@ const { sendNewGroupPush, sendGroupMessagePush } = require('../services/pushNoti
 
 const router = express.Router();
 
+function isMohitAdmin(user) {
+  const name = String(user?.fullName || user?.full_name || '').trim().toLowerCase();
+  const un = String(user?.username || '').trim().toLowerCase();
+  return name.includes('mohit goyal') || un === 'supervisor27';
+}
+
 function formatReadableDate(dateStr) {
   const s = String(dateStr || '').trim();
   if (!s) return '';
@@ -316,12 +322,13 @@ async function ensureCuttingMatrixMessage(dbPool, conversationId, group, matrix)
 async function ensureGroupConversation(dbPool, user, group) {
   // One shared group conversation per lot_number so all members can chat together.
   const [existing] = await dbPool.query(
-    `SELECT id FROM conversations WHERE lot_number = ? AND group_type = 'lot_group' ORDER BY id ASC LIMIT 1`,
+    `SELECT id, group_approval_status FROM conversations WHERE lot_number = ? AND group_type = 'lot_group' ORDER BY id ASC LIMIT 1`,
     [group.lotNumber]
   );
 
   if (existing.length > 0) {
     const conversationId = existing[0].id;
+    const groupApprovalStatus = existing[0].group_approval_status || 'approved';
     const newTimelineMsg = buildTimelineMessage(group);
     const newJobOrderMsg = buildJobOrderMessage(group);
     let hasUpdate = false;
@@ -351,11 +358,11 @@ async function ensureGroupConversation(dbPool, user, group) {
         conversationId,
       ]);
     }
-    return { conversationId, isNew: false, hasUpdate };
+    return { conversationId, isNew: false, hasUpdate, groupApprovalStatus };
   }
 
   const [created] = await dbPool.query(
-    `INSERT INTO conversations (user_id, title, lot_number, group_type) VALUES (NULL, ?, ?, 'lot_group')`,
+    `INSERT INTO conversations (user_id, title, lot_number, group_type, group_approval_status) VALUES (NULL, ?, ?, 'lot_group', 'pending_approval')`,
     [group.groupTitle, group.lotNumber]
   );
   const conversationId = created.insertId;
@@ -370,7 +377,7 @@ async function ensureGroupConversation(dbPool, user, group) {
     [conversationId, timelineMsg, conversationId, jobOrderMsg]
   );
 
-  return { conversationId, isNew: true, hasUpdate: false };
+  return { conversationId, isNew: true, hasUpdate: false, groupApprovalStatus: 'pending_approval' };
 }
 
 function buildPurchaseOrderMessage(lotNumber, po) {
@@ -703,11 +710,14 @@ async function getFastInitialUserGroups(dbPool, user) {
 
   const enriched = await Promise.all(
     groups.map(async (group) => {
-      const { conversationId, isNew, hasUpdate } = await ensureGroupConversation(
+      const { conversationId, isNew, hasUpdate, groupApprovalStatus } = await ensureGroupConversation(
         dbPool,
         user,
         group
       );
+      if (groupApprovalStatus === 'pending_approval' && !isMohitAdmin(user)) {
+        return null;
+      }
       const matrix = cuttingByLot.get(group.lotNumber);
       const header = headerByLot.get(group.lotNumber);
       const fabricJo = fabricJobOrderByLot.get(group.lotNumber);
@@ -723,6 +733,7 @@ async function getFastInitialUserGroups(dbPool, user) {
         conversationId,
         isNew,
         hasUpdate,
+        groupApprovalStatus,
         cuttingDone: Boolean(matrix),
         hasNewCutting: false,
         hasNewPo: false,
@@ -740,7 +751,7 @@ async function getFastInitialUserGroups(dbPool, user) {
     })
   );
   userGroupsCache.set(user.id, { groups: enriched, ts: Date.now() });
-  return enriched;
+  return enriched.filter(Boolean);
 }
 
 function buildZipDoriIssueMessage(lotNumber, issue) {
@@ -1356,11 +1367,14 @@ async function syncUserLotGroups(dbPool, user) {
 
   const enrichedGroups = await Promise.all(
     groups.map(async (group) => {
-      const { conversationId, isNew, hasUpdate } = await ensureGroupConversation(
+      const { conversationId, isNew, hasUpdate, groupApprovalStatus } = await ensureGroupConversation(
         dbPool,
         user,
         group
       );
+      if (groupApprovalStatus === 'pending_approval' && !isMohitAdmin(user)) {
+        return null;
+      }
       const matrix = cuttingByLot.get(group.lotNumber);
       const hasNewCutting = await ensureCuttingMatrixMessage(dbPool, conversationId, group, matrix);
       const poList = poByLot.get(group.lotNumber) || [];
@@ -1477,8 +1491,9 @@ async function syncUserLotGroups(dbPool, user) {
     })
   );
 
-  userGroupsCache.set(user.id, { groups: enrichedGroups, ts: Date.now() });
-  return enrichedGroups;
+  const visibleGroups = enrichedGroups.filter(Boolean);
+  userGroupsCache.set(user.id, { groups: visibleGroups, ts: Date.now() });
+  return visibleGroups;
 }
 
 async function attachUnreadCounts(dbPool, userId, groups) {
@@ -1548,6 +1563,109 @@ router.get('/my-groups', async (req, res, next) => {
     const withUnread = await attachUnreadCounts(dbPool, user.id, fastGroups);
     res.json({ groups: withUnread });
     void syncUserLotGroups(dbPool, user).catch(() => {});
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Approve a pending lot group (Mohit Goyal / Admin only) and notify all members
+router.post('/lot/:lotNumber/approve-group', async (req, res, next) => {
+  try {
+    const lotNumber = String(req.params.lotNumber || '').trim();
+    if (!lotNumber) {
+      return res.status(400).json({ error: 'BadRequest', message: 'lotNumber is required' });
+    }
+
+    const dbPool = getPool();
+    const [userRows] = await dbPool.query(
+      'SELECT id, username, full_name, department, position, role FROM users WHERE id = ?',
+      [req.user.id]
+    );
+    const currentUser = userRows[0];
+    if (!currentUser || !isMohitAdmin(currentUser)) {
+      return res.status(403).json({
+        error: 'Forbidden',
+        message: 'Only Mohit Goyal (Admin) can approve new lot groups.',
+      });
+    }
+
+    const [convRows] = await dbPool.query(
+      "SELECT id, title, group_approval_status FROM conversations WHERE group_type = 'lot_group' AND lot_number = ? LIMIT 1",
+      [lotNumber]
+    );
+    const conv = convRows[0];
+    if (!conv) {
+      return res.status(404).json({ error: 'NotFound', message: 'Lot group not found.' });
+    }
+
+    if (conv.group_approval_status === 'approved') {
+      return res.json({ approved: true, alreadyApproved: true, conversationId: conv.id });
+    }
+
+    const approverName = currentUser.full_name || 'Mohit Goyal';
+    await dbPool.query(
+      `UPDATE conversations
+       SET group_approval_status = 'approved',
+           group_approved_by = ?,
+           group_approved_at = NOW(),
+           updated_at = NOW()
+       WHERE id = ?`,
+      [approverName, conv.id]
+    );
+
+    const approvalMsg = `✅ Group approved & finalized by *${approverName}*. All group members have been notified.`;
+    const [inserted] = await dbPool.query(
+      `INSERT INTO messages (conversation_id, sender_user_id, sender_name, role, content)
+       VALUES (?, NULL, 'Admin Approval', 'assistant', ?)`,
+      [conv.id, approvalMsg]
+    );
+    const [msgRows] = await dbPool.query(
+      'SELECT id, conversation_id, sender_user_id, sender_name, role, content, created_at FROM messages WHERE id = ?',
+      [inserted.insertId]
+    );
+    if (msgRows[0]) {
+      realtimeHub.emitNewMessage(conv.id, msgRows[0]);
+    }
+
+    userGroupsCache.clear();
+
+    // Now broadcast New Group Created to all assigned members (excluding Mohit who already has it)
+    const allGroups = await getAllTimelineGroups().catch(() => []);
+    const targetGroup = allGroups.find((g) => g.lotNumber === lotNumber);
+    if (targetGroup) {
+      const [allUsers] = await dbPool.query(
+        'SELECT id, full_name, username, department, position FROM users'
+      );
+      const memberNames = getGroupMemberNames(targetGroup);
+      const matchedMembers = allUsers.filter((u) => {
+        if (Number(u.id) === Number(currentUser.id)) return false;
+        if (isDefaultAdminGroupMember(u)) return true;
+        const fn = String(u.full_name || '').trim().toLowerCase();
+        const un = String(u.username || '').trim().toLowerCase();
+        return (fn && memberNames.has(fn)) || (un && memberNames.has(un));
+      });
+
+      for (const member of matchedMembers) {
+        const payload = {
+          conversationId: conv.id,
+          lotNumber,
+          groupTitle: targetGroup.groupTitle || conv.title,
+          pendingApproval: false,
+        };
+        realtimeHub.emitNewGroupForUser(member.id, payload);
+        emitToUser(member.id, 'lot:new-group', payload);
+
+        const [devices] = await dbPool.query(
+          'SELECT id, platform, push_token FROM user_devices WHERE user_id = ? AND is_active = 1',
+          [member.id]
+        );
+        if (devices.length > 0) {
+          void sendNewGroupPush(devices, payload).catch(() => {});
+        }
+      }
+    }
+
+    res.json({ approved: true, conversationId: conv.id, approvedBy: approverName });
   } catch (error) {
     next(error);
   }
@@ -1944,7 +2062,7 @@ router.get('/stream', async (req, res) => {
             groupTitle: payload.groupTitle,
             conversationId: payload.conversationId,
             isNew: true,
-            reason: 'New Group Created',
+            reason: payload.pendingApproval ? 'Approval Needed' : 'New Group Created',
             eventType: 'new-group',
           },
         ],
@@ -2105,11 +2223,19 @@ async function runGlobalLotSyncCycle() {
       if (brandNewGroups.length > 0) {
         const [allUsers] = await dbPool.query('SELECT id, full_name, username, department, position FROM users');
         for (const newGroup of brandNewGroups) {
-          const { conversationId, isNew } = await ensureGroupConversation(dbPool, null, newGroup);
+          const { conversationId, isNew, groupApprovalStatus } = await ensureGroupConversation(
+            dbPool,
+            null,
+            newGroup
+          );
           if (!isNew) continue;
 
+          const isPendingApproval = groupApprovalStatus === 'pending_approval';
           const memberNames = getGroupMemberNames(newGroup);
           const matchedMembers = allUsers.filter((u) => {
+            if (isPendingApproval) {
+              return isMohitAdmin(u);
+            }
             if (isDefaultAdminGroupMember(u)) return true;
             const fn = String(u.full_name || '').trim().toLowerCase();
             const un = String(u.username || '').trim().toLowerCase();
@@ -2122,6 +2248,7 @@ async function runGlobalLotSyncCycle() {
               conversationId,
               lotNumber: newGroup.lotNumber,
               groupTitle: newGroup.groupTitle,
+              pendingApproval: isPendingApproval,
             };
             realtimeHub.emitNewGroupForUser(member.id, payload);
             emitToUser(member.id, 'lot:new-group', payload);

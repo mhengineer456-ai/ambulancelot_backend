@@ -166,6 +166,11 @@ async function initializeDatabase() {
       "ALTER TABLE conversations ADD COLUMN lot_number VARCHAR(100) NULL AFTER title, ADD COLUMN group_type ENUM('ai', 'lot_group') NOT NULL DEFAULT 'ai' AFTER lot_number"
     );
   }
+  if (!existingCols.has('group_approval_status')) {
+    await dbPool.query(
+      "ALTER TABLE conversations ADD COLUMN group_approval_status VARCHAR(24) NOT NULL DEFAULT 'approved' AFTER group_type, ADD COLUMN group_approved_by VARCHAR(120) NULL AFTER group_approval_status, ADD COLUMN group_approved_at DATETIME NULL AFTER group_approved_by"
+    );
+  }
 
   await dbPool.query(`
     CREATE TABLE IF NOT EXISTS messages (

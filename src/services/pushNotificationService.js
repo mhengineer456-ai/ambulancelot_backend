@@ -170,20 +170,26 @@ async function sendCallEndedPush(devices, { callId, reason, callerName, callType
   }
 }
 
-async function sendNewGroupPush(devices, { lotNumber, groupTitle, conversationId }) {
+async function sendNewGroupPush(devices, { lotNumber, groupTitle, conversationId, pendingApproval }) {
   const app = initFirebaseIfConfigured();
   if (!app) return;
+  const title = pendingApproval
+    ? `Approval Needed: ${groupTitle}`
+    : `New Group Created: ${groupTitle}`;
+  const body = pendingApproval
+    ? `New Lot ${lotNumber} created. Tap to review & approve.`
+    : `You were added to Lot ${lotNumber}. Tap to view Timeline & Job Order.`;
   for (const device of devices || []) {
     if ((device.platform === 'android' || device.platform === 'web') && device.push_token) {
       await getMessaging(app)
         .send({
           token: device.push_token,
           notification: {
-            title: `New Group Created: ${groupTitle}`,
-            body: `You were added to Lot ${lotNumber}. Tap to view Timeline & Job Order.`,
+            title,
+            body,
           },
           data: {
-            type: 'NEW_LOT_GROUP',
+            type: pendingApproval ? 'GROUP_APPROVAL_NEEDED' : 'NEW_LOT_GROUP',
             lotNumber: String(lotNumber),
             groupTitle: String(groupTitle),
             conversationId: String(conversationId),
@@ -278,13 +284,14 @@ function startFcmGroupMessageBridge() {
       if (!initFirebaseIfConfigured() || !message) return;
       const pool = getPool();
       const [convRows] = await pool.query(
-        "SELECT id, title, lot_number, group_type FROM conversations WHERE id = ? AND group_type = 'lot_group' LIMIT 1",
+        "SELECT id, title, lot_number, group_type, group_approval_status FROM conversations WHERE id = ? AND group_type = 'lot_group' LIMIT 1",
         [conversationId]
       );
       const conv = convRows[0];
       if (!conv) return;
 
       const lotNumber = String(conv.lot_number || '').trim();
+      const isPendingApproval = conv.group_approval_status === 'pending_approval';
       let memberUserIds = [];
 
       if (lotNumber) {
@@ -298,9 +305,12 @@ function startFcmGroupMessageBridge() {
               if (message.sender_user_id && Number(u.id) === Number(message.sender_user_id)) {
                 return false;
               }
-              if (isDefaultAdminGroupMember(u)) return true;
               const fn = String(u.full_name || '').trim().toLowerCase();
               const un = String(u.username || '').trim().toLowerCase();
+              if (isPendingApproval) {
+                return fn.includes('mohit goyal') || un === 'supervisor27';
+              }
+              if (isDefaultAdminGroupMember(u)) return true;
               return (fn && memberNames.has(fn)) || (un && memberNames.has(un));
             })
             .map((u) => u.id);
