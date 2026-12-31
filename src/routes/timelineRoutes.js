@@ -2103,7 +2103,7 @@ async function runGlobalLotSyncCycle() {
       );
 
       if (brandNewGroups.length > 0) {
-        const [allUsers] = await dbPool.query('SELECT id, full_name, username, position FROM users');
+        const [allUsers] = await dbPool.query('SELECT id, full_name, username, department, position FROM users');
         for (const newGroup of brandNewGroups) {
           const { conversationId, isNew } = await ensureGroupConversation(dbPool, null, newGroup);
           if (!isNew) continue;

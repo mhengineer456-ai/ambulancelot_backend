@@ -54,11 +54,12 @@ const EXISTING_USERS = [
   ['ss59', 'supervisor58', '2008', 'Md Sabir Mansuri', 'Stitching', 'Morning', 'Supervisor'],
   ['ss60', 'supervisor59', '2009', 'Deepak', 'Manager', 'Morning', 'Manager'],
   ['ss61', 'supervisor60', '2010', 'Sahil', 'Manager', 'Morning', 'Manager'],
+  ['ss62', 'supervisor61', '2011', 'Ea', 'Ea', 'Morning', 'Manager'],
 ];
 
 async function seedUsers(pool) {
   const rows = EXISTING_USERS.map(([empId, username, rawPass, fullName, dept, shift, pos]) => {
-    const role = ['admin', 'manager', 'head'].includes(pos.toLowerCase()) ? 'admin' : 'operator';
+    const role = ['admin', 'manager', 'head', 'ea'].includes(pos.toLowerCase()) ? 'admin' : 'operator';
     return [empId, username, hashPassword(rawPass), fullName, dept, shift, pos, role];
   });
 

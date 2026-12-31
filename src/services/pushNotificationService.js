@@ -292,7 +292,7 @@ function startFcmGroupMessageBridge() {
         const lotGroup = allGroups.find((g) => g.lotNumber === lotNumber);
         if (lotGroup) {
           const memberNames = getGroupMemberNames(lotGroup);
-          const [users] = await pool.query('SELECT id, full_name, username, position FROM users');
+          const [users] = await pool.query('SELECT id, full_name, username, department, position FROM users');
           memberUserIds = users
             .filter((u) => {
               if (message.sender_user_id && Number(u.id) === Number(message.sender_user_id)) {
