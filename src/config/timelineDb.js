@@ -468,7 +468,15 @@ function parseChallanHistory(raw) {
     .filter((entry) => entry && String(entry.number || '').trim())
     .map((entry) => {
       const number = String(entry.number || '').trim();
-      const { department, stageLabel } = classifyChallanDepartment(number);
+      const { department, stageLabel: baseLabel } = classifyChallanDepartment(number);
+      const embCompleted = Boolean(entry.embCompleted);
+      const printCompleted = Boolean(entry.printCompleted || entry.printingCompleted);
+      const completed = Boolean(entry.completed || entry.completeLot);
+      const isDeptDone =
+        completed ||
+        (/emb/i.test(department) && embCompleted) ||
+        (/print/i.test(department) && printCompleted);
+      const stageLabel = isDeptDone ? `${department} Completed` : baseLabel;
       const items = Array.isArray(entry.items)
         ? entry.items
             .map((it) => ({
@@ -484,6 +492,12 @@ function parseChallanHistory(raw) {
         date: String(entry.date || '').trim(),
         by: String(entry.by || '').trim(),
         completeLot: Boolean(entry.completeLot),
+        embCompleted,
+        printCompleted,
+        completed: isDeptDone,
+        receivedDate: String(entry.receivedDate || '').trim(),
+        embUpdatedAt: String(entry.embUpdatedAt || '').trim(),
+        printUpdatedAt: String(entry.printUpdatedAt || '').trim(),
         totalQty: Number(entry.totalQty) || items.reduce((s, it) => s + it.qty, 0),
         items,
       };

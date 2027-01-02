@@ -642,6 +642,28 @@ function buildGroupTimelineSummary(
       timelineState = 'done_on_time';
       hasOnTimeDone = true;
       note = 'Direct Stitching (No Emb/Print)';
+    } else if (
+      /emb/i.test(dept) &&
+      header?.challans?.some((c) => /emb/i.test(c.department) && (c.embCompleted || c.completed))
+    ) {
+      const embCh = header.challans.find(
+        (c) => /emb/i.test(c.department) && (c.embCompleted || c.completed)
+      );
+      const doneDate = embCh?.embUpdatedAt || embCh?.receivedDate || '';
+      timelineState = 'done_on_time';
+      hasOnTimeDone = true;
+      note = `Embroidery Completed${doneDate ? ` (${formatReadableDate(doneDate.slice(0, 10))})` : ''}`;
+    } else if (
+      /print/i.test(dept) &&
+      header?.challans?.some((c) => /print/i.test(c.department) && (c.printCompleted || c.completed))
+    ) {
+      const prCh = header.challans.find(
+        (c) => /print/i.test(c.department) && (c.printCompleted || c.completed)
+      );
+      const doneDate = prCh?.printUpdatedAt || prCh?.receivedDate || '';
+      timelineState = 'done_on_time';
+      hasOnTimeDone = true;
+      note = `Printing Completed${doneDate ? ` (${formatReadableDate(doneDate.slice(0, 10))})` : ''}`;
     } else if (/overlock|ovelock/i.test(dept) && overlockByLot.get(group.lotNumber)?.isCompleted) {
       const ov = overlockByLot.get(group.lotNumber);
       timelineState = 'done_on_time';
@@ -1254,12 +1276,19 @@ async function ensureStitchingIssueDelayAlert(
       const override = stageOverrides.get(`${lotNumber}::${dept}`);
       const st = String(override?.status || stage.status || '').toLowerCase();
       const challanDone = (header?.challans || []).find(
-        (c) => c.department.toLowerCase().includes(deptKeyword) && c.completeLot
+        (c) =>
+          c.department.toLowerCase().includes(deptKeyword) &&
+          (c.completeLot || c.completed || c.embCompleted || c.printCompleted)
       );
       const isDone = st.includes('complet') || Boolean(challanDone);
       if (!isDone) return null;
       return (
-        parseFlexibleDateUtc(challanDone?.date) ||
+        parseFlexibleDateUtc(
+          challanDone?.embUpdatedAt ||
+            challanDone?.printUpdatedAt ||
+            challanDone?.receivedDate ||
+            challanDone?.date
+        ) ||
         parseFlexibleDateUtc(override?.updatedAt) ||
         parseFlexibleDateUtc(stage.targetDate) ||
         null
