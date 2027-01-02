@@ -222,6 +222,38 @@ async function getMyTimelineGroups(user) {
   }));
 }
 
+async function getTransactionCancellationsMap(pool) {
+  const map = new Map();
+  try {
+    const [rows] = await pool.query(
+      `SELECT transactionType, transactionRef, reason, remarks, cancelledBy, cancelledAt, status
+       FROM transaction_cancellations
+       ORDER BY id DESC`
+    );
+    for (const r of rows) {
+      const typeKey = String(r.transactionType || '').trim().toLowerCase();
+      const refKey = String(r.transactionRef || '').trim().toUpperCase();
+      if (!typeKey || !refKey) continue;
+      const key = `${typeKey}:${refKey}`;
+      if (!map.has(key)) {
+        const reasonParts = [
+          String(r.reason || '').trim(),
+          String(r.remarks || '').trim(),
+        ].filter(Boolean);
+        const by = String(r.cancelledBy || '').trim();
+        const reasonText = reasonParts.join(' — ') + (by ? ` (By ${by})` : '');
+        map.set(key, {
+          status: String(r.status || 'Cancelled').trim() || 'Cancelled',
+          reason: reasonText,
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('transaction_cancellations query skipped:', err.message);
+  }
+  return map;
+}
+
 async function getPurchaseOrdersByLotNumbers(lotNumbers) {
   const cleanLots = Array.from(
     new Set((lotNumbers || []).map((l) => String(l || '').trim()).filter(Boolean))
@@ -230,16 +262,19 @@ async function getPurchaseOrdersByLotNumbers(lotNumbers) {
   if (cleanLots.length === 0) return byLot;
 
   const pool = getTimelinePool();
-  const [rows] = await pool.query(
-    `SELECT id, poNumber, vendorName, designName, designCategory, items, total,
-            date, deliveryDate, status, cancellation_reason,
-            requisitionRaisedBy, preparedBy, approvedBy, remarks,
-            gate_scanned, gate_scanned_at,
-            material_scanned, material_scanned_at,
-            store_scanned, store_scanned_at
-     FROM purchase_orders
-     ORDER BY CAST(id AS UNSIGNED) DESC, id DESC`
-  );
+  const [cancellationsMap, [rows]] = await Promise.all([
+    getTransactionCancellationsMap(pool),
+    pool.query(
+      `SELECT id, poNumber, vendorName, designName, designCategory, items, total,
+              date, deliveryDate, status, cancellation_reason,
+              requisitionRaisedBy, preparedBy, approvedBy, remarks,
+              gate_scanned, gate_scanned_at,
+              material_scanned, material_scanned_at,
+              store_scanned, store_scanned_at
+       FROM purchase_orders
+       ORDER BY CAST(id AS UNSIGNED) DESC, id DESC`
+    ),
+  ]);
 
   // Also fetch latest scanner_details_app and scans_app notes keyed by po_no / bill_no
   const scannerByPo = new Map();
@@ -290,6 +325,7 @@ async function getPurchaseOrdersByLotNumbers(lotNumbers) {
       if (matchedItems.length === 0 && !matchesDesign) continue;
 
       if (!byLot.has(lotNo)) byLot.set(lotNo, []);
+      const poCancel = cancellationsMap.get(`po:${poNum.toUpperCase()}`);
       byLot.get(lotNo).push({
         id: row.id,
         poNumber: poNum,
@@ -297,8 +333,8 @@ async function getPurchaseOrdersByLotNumbers(lotNumbers) {
         designName: row.designName || '',
         date: row.date || '',
         deliveryDate: row.deliveryDate || '',
-        status: row.status || 'Pending',
-        cancellationReason: row.cancellation_reason || '',
+        status: (poCancel && poCancel.status) || row.status || 'Pending',
+        cancellationReason: (poCancel && poCancel.reason) || row.cancellation_reason || '',
         preparedBy: row.preparedBy || '',
         approvedBy: row.approvedBy || '',
         remarks: row.remarks || '',
@@ -555,17 +591,20 @@ async function getRgpByLotNumbers(lotNumbers) {
 
   const lotSet = new Set(cleanLots);
   const pool = getTimelinePool();
-  const [rows] = await pool.query(
-    `SELECT id, rgpNo, date, vendor, rgpType, department, purpose,
-            expectedReturnDate, vehicleNo, preparedBy, authorizedBy, remarks,
-            entries, status, cancellation_reason, supervisor,
-            material_out_scanned, material_out_scanned_at,
-            material_return_scanned, material_return_scanned_at,
-            gate_entry_scanned, gate_entry_scanned_at
-     FROM rgp
-     WHERE entries IS NOT NULL AND CHAR_LENGTH(entries) > 2
-     ORDER BY id ASC`
-  );
+  const [cancellationsMap, [rows]] = await Promise.all([
+    getTransactionCancellationsMap(pool),
+    pool.query(
+      `SELECT id, rgpNo, date, vendor, rgpType, department, purpose,
+              expectedReturnDate, vehicleNo, preparedBy, authorizedBy, remarks,
+              entries, status, cancellation_reason, supervisor,
+              material_out_scanned, material_out_scanned_at,
+              material_return_scanned, material_return_scanned_at,
+              gate_entry_scanned, gate_entry_scanned_at
+       FROM rgp
+       WHERE entries IS NOT NULL AND CHAR_LENGTH(entries) > 2
+       ORDER BY id ASC`
+    ),
+  ]);
 
   for (const row of rows) {
     const entries = parseJsonSafe(row.entries, []);
@@ -593,9 +632,11 @@ async function getRgpByLotNumbers(lotNumbers) {
 
     for (const [lotKey, lotEntries] of entriesByLot.entries()) {
       if (!byLot.has(lotKey)) byLot.set(lotKey, []);
+      const rgpNoStr = String(row.rgpNo || `RGP-${row.id}`).trim();
+      const rgpCancel = cancellationsMap.get(`rgp:${rgpNoStr.toUpperCase()}`);
       byLot.get(lotKey).push({
         id: row.id,
-        rgpNo: String(row.rgpNo || `RGP-${row.id}`).trim(),
+        rgpNo: rgpNoStr,
         date: String(row.date || '').trim(),
         vendor: String(row.vendor || '').trim(),
         rgpType: String(row.rgpType || '').trim(),
@@ -606,8 +647,9 @@ async function getRgpByLotNumbers(lotNumbers) {
         preparedBy: String(row.preparedBy || '').trim(),
         authorizedBy: String(row.authorizedBy || '').trim(),
         remarks: String(row.remarks || '').trim(),
-        status: String(row.status || 'Dispatched').trim(),
-        cancellationReason: String(row.cancellation_reason || '').trim(),
+        status: (rgpCancel && rgpCancel.status) || String(row.status || 'Dispatched').trim(),
+        cancellationReason:
+          (rgpCancel && rgpCancel.reason) || String(row.cancellation_reason || '').trim(),
         supervisor: String(row.supervisor || '').trim(),
         materialOutScanned: String(row.material_out_scanned || '').trim(),
         materialOutScannedAt: String(row.material_out_scanned_at || '').trim(),
