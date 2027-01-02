@@ -108,7 +108,6 @@ function isDefaultAdminGroupMember(user) {
   const name = String(user?.fullName || user?.full_name || '').trim().toLowerCase();
   const un = String(user?.username || '').trim().toLowerCase();
   if (
-    name.includes('varun goyal') ||
     name.includes('namin jain') ||
     name.includes('sheelaguru') ||
     name.includes('sheela guru')
