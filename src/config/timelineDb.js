@@ -470,12 +470,16 @@ function parseChallanHistory(raw) {
       const number = String(entry.number || '').trim();
       const { department, stageLabel: baseLabel } = classifyChallanDepartment(number);
       const embCompleted = Boolean(entry.embCompleted);
-      const printCompleted = Boolean(entry.printCompleted || entry.printingCompleted);
+      const printCompleted = Boolean(
+        entry.printCompleted ||
+          entry.printingCompleted ||
+          (/print/i.test(department) && embCompleted)
+      );
       const completed = Boolean(entry.completed || entry.completeLot);
       const isDeptDone =
         completed ||
         (/emb/i.test(department) && embCompleted) ||
-        (/print/i.test(department) && printCompleted);
+        (/print/i.test(department) && (printCompleted || embCompleted));
       const stageLabel = isDeptDone ? `${department} Completed` : baseLabel;
       const items = Array.isArray(entry.items)
         ? entry.items
