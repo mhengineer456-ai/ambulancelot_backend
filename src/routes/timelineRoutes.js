@@ -948,6 +948,55 @@ async function ensureChallanMessages(dbPool, conversationId, lotNumber, challans
       });
       changed = true;
     }
+
+    const isProcessDone = Boolean(
+      ch.completed || ch.embCompleted || ch.printCompleted || ch.completeLot
+    );
+    if (isProcessDone) {
+      const doneMarker = `${String(ch.department || 'PROCESS').toUpperCase()} DONE — ${ch.number} (LOT ${lotNumber})`;
+      const [alreadyDone] = await dbPool.query(
+        `SELECT id FROM messages WHERE conversation_id = ? AND content LIKE ? LIMIT 1`,
+        [conversationId, `%${doneMarker}%`]
+      );
+      if (alreadyDone.length === 0) {
+        const rawDoneAt = ch.embUpdatedAt || ch.printUpdatedAt || ch.receivedDate || ch.date || '';
+        const doneDateLabel = rawDoneAt
+          ? formatReadableDate(String(rawDoneAt).slice(0, 10)) || String(rawDoneAt)
+          : formatReadableDate(new Date().toISOString().slice(0, 10));
+        const doneLines = [
+          `✅ *${doneMarker}*`,
+          `━━━━━━━━━━━━━━━━━━`,
+          `• Process: *${ch.department}*`,
+          `• Status: *Completed*`,
+          ch.totalQty ? `• Quantity: *${ch.totalQty} PCS*` : '',
+          ch.by ? `• Handled By: *${ch.by}*` : '',
+          doneDateLabel ? `• Completed On: *${doneDateLabel}*` : '',
+          `• Next Step: *Ready for Stitching Issue*`,
+        ].filter(Boolean);
+
+        const [insDone] = await dbPool.query(
+          `INSERT INTO messages (conversation_id, sender_user_id, sender_name, role, content)
+           VALUES (?, NULL, 'Challan & Job Work', 'assistant', ?)`,
+          [conversationId, doneLines.join('\n')]
+        );
+        await dbPool.query(`UPDATE conversations SET updated_at = NOW() WHERE id = ?`, [
+          conversationId,
+        ]);
+        const [doneRows] = await dbPool.query(
+          'SELECT id, conversation_id, sender_user_id, sender_name, role, content, created_at FROM messages WHERE id = ?',
+          [insDone.insertId]
+        );
+        if (doneRows[0]) {
+          realtimeHub.emitNewMessage(conversationId, doneRows[0]);
+        }
+        realtimeHub.emitLotNotification(conversationId, {
+          lotNumber,
+          reason: `${ch.department} is Done (${ch.number})`,
+          eventType: 'challan-updated',
+        });
+        changed = true;
+      }
+    }
   }
 
   return changed;
