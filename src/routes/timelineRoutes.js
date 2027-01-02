@@ -46,8 +46,13 @@ function formatCommittedPeriod(stage) {
   const target = formatReadableDate(stage.targetDate);
   const days = String(stage.days || '').trim();
   const daysLabel = days ? `${days} ${days === '1' ? 'Day' : 'Days'}` : '';
+  const dept = String(stage.department || '').toLowerCase();
+  const isHandoverDept = /stitch|overlock|ovelock|emb|print|kaj|pack|press/.test(dept);
 
   if (start && target) {
+    if (isHandoverDept) {
+      return `Handover: ${start} → Target: ${target}${daysLabel ? ` (${daysLabel})` : ''}`;
+    }
     return `${start} to ${target}${daysLabel ? ` (${daysLabel})` : ''}`;
   }
   if (daysLabel) {
