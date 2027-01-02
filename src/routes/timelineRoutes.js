@@ -449,9 +449,41 @@ async function ensurePurchaseOrderMessages(dbPool, conversationId, lotNumber, po
       if (updatedRows[0]) {
         realtimeHub.emitMessageUpdated(conversationId, updatedRows[0]);
       }
+
+      const isCancelled = /cancel/i.test(String(po.status || ''));
+      if (isCancelled) {
+        const cancelMarker = `PO CANCELLED — ${po.poNumber} (LOT ${lotNumber})`;
+        const [alreadyCancelMsg] = await dbPool.query(
+          `SELECT id FROM messages WHERE conversation_id = ? AND content LIKE ? LIMIT 1`,
+          [conversationId, `%${cancelMarker}%`]
+        );
+        if (alreadyCancelMsg.length === 0) {
+          const cancelLines = [
+            `❌ *${cancelMarker}*`,
+            po.vendorName ? `Vendor: ${po.vendorName}` : '',
+            `Status: *${po.status}*`,
+            po.cancellationReason ? `Reason: ${po.cancellationReason}` : '',
+          ].filter(Boolean);
+          const [insCancel] = await dbPool.query(
+            `INSERT INTO messages (conversation_id, sender_user_id, sender_name, role, content)
+             VALUES (?, NULL, 'Purchase & Store', 'assistant', ?)`,
+            [conversationId, cancelLines.join('\n')]
+          );
+          const [cancelRows] = await dbPool.query(
+            'SELECT id, conversation_id, sender_user_id, sender_name, role, content, created_at FROM messages WHERE id = ?',
+            [insCancel.insertId]
+          );
+          if (cancelRows[0]) {
+            realtimeHub.emitNewMessage(conversationId, cancelRows[0]);
+          }
+        }
+      }
+
       realtimeHub.emitLotNotification(conversationId, {
         lotNumber,
-        reason: `PO Updated: ${po.poNumber} (${po.status || 'Updated'})`,
+        reason: isCancelled
+          ? `PO Cancelled: ${po.poNumber}`
+          : `PO Updated: ${po.poNumber} (${po.status || 'Updated'})`,
         eventType: 'po-updated',
       });
       changed = true;
@@ -969,9 +1001,41 @@ async function ensureRgpMessages(dbPool, conversationId, lotNumber, rgpList) {
       if (updatedRows[0]) {
         realtimeHub.emitMessageUpdated(conversationId, updatedRows[0]);
       }
+
+      const isCancelled = /cancel/i.test(String(rgp.status || ''));
+      if (isCancelled) {
+        const cancelMarker = `RGP CANCELLED — ${rgp.rgpNo} (LOT ${lotNumber})`;
+        const [alreadyCancelMsg] = await dbPool.query(
+          `SELECT id FROM messages WHERE conversation_id = ? AND content LIKE ? LIMIT 1`,
+          [conversationId, `%${cancelMarker}%`]
+        );
+        if (alreadyCancelMsg.length === 0) {
+          const cancelLines = [
+            `❌ *${cancelMarker}*`,
+            rgp.vendor ? `Vendor: ${rgp.vendor}` : '',
+            `Status: *${rgp.status}*`,
+            rgp.cancellationReason ? `Reason: ${rgp.cancellationReason}` : '',
+          ].filter(Boolean);
+          const [insCancel] = await dbPool.query(
+            `INSERT INTO messages (conversation_id, sender_user_id, sender_name, role, content)
+             VALUES (?, NULL, 'RGP & Gate Pass', 'assistant', ?)`,
+            [conversationId, cancelLines.join('\n')]
+          );
+          const [cancelRows] = await dbPool.query(
+            'SELECT id, conversation_id, sender_user_id, sender_name, role, content, created_at FROM messages WHERE id = ?',
+            [insCancel.insertId]
+          );
+          if (cancelRows[0]) {
+            realtimeHub.emitNewMessage(conversationId, cancelRows[0]);
+          }
+        }
+      }
+
       realtimeHub.emitLotNotification(conversationId, {
         lotNumber,
-        reason: `RGP Updated: ${rgp.rgpNo} (${rgp.status || 'Updated'})`,
+        reason: isCancelled
+          ? `RGP Cancelled: ${rgp.rgpNo}`
+          : `RGP Updated: ${rgp.rgpNo} (${rgp.status || 'Updated'})`,
         eventType: 'rgp-updated',
       });
       changed = true;
