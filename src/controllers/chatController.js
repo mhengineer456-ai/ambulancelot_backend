@@ -240,29 +240,47 @@ async function getConversationMessages(req, res, next) {
       return res.status(400).json({ error: 'BadRequest', message: 'Invalid conversation ID' });
     }
 
+    const rawLimit = Number(req.query.limit);
+    const limit =
+      Number.isInteger(rawLimit) && rawLimit >= 10 && rawLimit <= 200 ? rawLimit : 50;
+    const rawBeforeId = Number(req.query.beforeId);
+    const beforeId = Number.isInteger(rawBeforeId) && rawBeforeId > 0 ? rawBeforeId : null;
+
     const pool = getPool();
-    const [[convRows], [messages]] = await Promise.all([
+    const msgQuerySql = beforeId
+      ? `SELECT id, conversation_id, sender_user_id, sender_name, role, content,
+                deleted_for_everyone, deleted_for_user_ids, reply_to_message_id,
+                is_pinned, pinned_by, created_at
+         FROM messages
+         WHERE conversation_id = ? AND id < ?
+         ORDER BY id DESC
+         LIMIT ?`
+      : `SELECT id, conversation_id, sender_user_id, sender_name, role, content,
+                deleted_for_everyone, deleted_for_user_ids, reply_to_message_id,
+                is_pinned, pinned_by, created_at
+         FROM messages
+         WHERE conversation_id = ?
+         ORDER BY id DESC
+         LIMIT ?`;
+    const msgQueryParams = beforeId ? [id, beforeId, limit + 1] : [id, limit + 1];
+
+    const [[convRows], [descMessages]] = await Promise.all([
       pool.query(
         `SELECT id, title, lot_number, group_type, created_at, updated_at
          FROM conversations
          WHERE id = ? AND (user_id = ? OR group_type = 'lot_group')`,
         [id, req.user.id]
       ),
-      pool.query(
-        `SELECT id, conversation_id, sender_user_id, sender_name, role, content,
-                deleted_for_everyone, deleted_for_user_ids, reply_to_message_id,
-                is_pinned, pinned_by, created_at
-         FROM messages
-         WHERE conversation_id = ?
-         ORDER BY id ASC`,
-        [id]
-      ),
+      pool.query(msgQuerySql, msgQueryParams),
     ]);
     const conversation = convRows[0];
 
     if (!conversation) {
       return res.status(404).json({ error: 'NotFound', message: 'Conversation not found' });
     }
+
+    const hasMore = descMessages.length > limit;
+    const messages = (hasMore ? descMessages.slice(0, limit) : descMessages).reverse();
 
     const msgById = new Map();
     for (const m of messages) {
@@ -289,7 +307,7 @@ async function getConversationMessages(req, res, next) {
         : Promise.resolve([[]]);
 
     const readUpsertPromise =
-      latestMsgId > 0
+      !beforeId && latestMsgId > 0
         ? pool.query(
             `INSERT INTO conversation_reads (user_id, conversation_id, last_read_message_id)
              VALUES (?, ?, ?)
@@ -299,20 +317,21 @@ async function getConversationMessages(req, res, next) {
         : Promise.resolve();
 
     const readerNamePromise =
-      isLotGroup && latestMsgId > 0
+      !beforeId && isLotGroup && latestMsgId > 0
         ? pool.query('SELECT full_name FROM users WHERE id = ?', [req.user.id])
         : Promise.resolve([[]]);
 
-    const seenByPromise = isLotGroup
-      ? pool.query(
-          `SELECT cr.user_id AS userId, u.full_name AS fullName, cr.last_read_message_id AS lastReadMessageId, cr.updated_at AS seenAt
-           FROM conversation_reads cr
-           JOIN users u ON u.id = cr.user_id
-           WHERE cr.conversation_id = ? AND cr.user_id != ?
-           ORDER BY cr.last_read_message_id DESC`,
-          [id, req.user.id]
-        )
-      : Promise.resolve([[]]);
+    const seenByPromise =
+      !beforeId && isLotGroup
+        ? pool.query(
+            `SELECT cr.user_id AS userId, u.full_name AS fullName, cr.last_read_message_id AS lastReadMessageId, cr.updated_at AS seenAt
+             FROM conversation_reads cr
+             JOIN users u ON u.id = cr.user_id
+             WHERE cr.conversation_id = ? AND cr.user_id != ?
+             ORDER BY cr.last_read_message_id DESC`,
+            [id, req.user.id]
+          )
+        : Promise.resolve([[]]);
 
     const [[reactRows], , [readerRows], [readRows]] = await Promise.all([
       reactionsPromise,
@@ -352,8 +371,8 @@ async function getConversationMessages(req, res, next) {
           : [],
       }));
 
-    const seenBy = isLotGroup ? readRows : [];
-    if (isLotGroup && latestMsgId > 0) {
+    const seenBy = !beforeId && isLotGroup ? readRows : [];
+    if (!beforeId && isLotGroup && latestMsgId > 0) {
       emitToConversation(id, 'chat:read', {
         conversationId: id,
         userId: req.user.id,
@@ -363,7 +382,13 @@ async function getConversationMessages(req, res, next) {
       });
     }
 
-    res.json({ conversation, messages: visibleMessages, seenBy });
+    res.json({
+      conversation,
+      messages: visibleMessages,
+      seenBy,
+      hasMore,
+      oldestMessageId: visibleMessages.length > 0 ? visibleMessages[0].id : null,
+    });
   } catch (error) {
     next(error);
   }
