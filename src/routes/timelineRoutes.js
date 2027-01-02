@@ -527,6 +527,8 @@ async function ensureStitchingStatusMessage(dbPool, conversationId, lotNumber, h
     [conversationId, `%${marker}%`]
   );
 
+  let changed = false;
+
   if (existing.length === 0) {
     const [inserted] = await dbPool.query(
       `INSERT INTO messages (conversation_id, sender_user_id, sender_name, role, content)
@@ -543,10 +545,8 @@ async function ensureStitchingStatusMessage(dbPool, conversationId, lotNumber, h
     if (rows[0]) {
       realtimeHub.emitNewMessage(conversationId, rows[0]);
     }
-    return true;
-  }
-
-  if (existing[0].content !== msg) {
+    changed = true;
+  } else if (existing[0].content !== msg) {
     await dbPool.query(`UPDATE messages SET content = ? WHERE id = ?`, [msg, existing[0].id]);
     await dbPool.query(`UPDATE conversations SET updated_at = NOW() WHERE id = ?`, [
       conversationId,
@@ -563,10 +563,52 @@ async function ensureStitchingStatusMessage(dbPool, conversationId, lotNumber, h
       reason: `Stitching WIP Updated${header.wipStatus ? `: ${header.wipStatus}` : ''}`,
       eventType: 'stitching-updated',
     });
-    return true;
+    changed = true;
   }
 
-  return false;
+  if (header.dateOfIssue && header.supervisor) {
+    const handoverMarker = `STITCHING HANDOVER — LOT ${lotNumber}`;
+    const [alreadyHandover] = await dbPool.query(
+      `SELECT id FROM messages WHERE conversation_id = ? AND content LIKE ? LIMIT 1`,
+      [conversationId, `%${handoverMarker}%`]
+    );
+    if (alreadyHandover.length === 0) {
+      const issueDateLabel = formatReadableDate(header.dateOfIssue) || header.dateOfIssue;
+      const qtyVal = header.stitchingIssueQty > 0 ? header.stitchingIssueQty : header.cuttingQty;
+      const handoverLines = [
+        `🧵 *${handoverMarker}*`,
+        `━━━━━━━━━━━━━━━━━━`,
+        `• Handover To: *${header.supervisor}*`,
+        `• Issue Date: *${issueDateLabel}*`,
+        qtyVal > 0 ? `• Quantity: *${qtyVal} PCS*` : '',
+        `• Status: *Issued to Stitching*`,
+      ].filter(Boolean);
+
+      const [insHandover] = await dbPool.query(
+        `INSERT INTO messages (conversation_id, sender_user_id, sender_name, role, content)
+         VALUES (?, NULL, 'Stitching & WIP', 'assistant', ?)`,
+        [conversationId, handoverLines.join('\n')]
+      );
+      await dbPool.query(`UPDATE conversations SET updated_at = NOW() WHERE id = ?`, [
+        conversationId,
+      ]);
+      const [hRows] = await dbPool.query(
+        'SELECT id, conversation_id, sender_user_id, sender_name, role, content, created_at FROM messages WHERE id = ?',
+        [insHandover.insertId]
+      );
+      if (hRows[0]) {
+        realtimeHub.emitNewMessage(conversationId, hRows[0]);
+      }
+      realtimeHub.emitLotNotification(conversationId, {
+        lotNumber,
+        reason: `Lot Handover to ${header.supervisor} (${issueDateLabel})`,
+        eventType: 'stitching-updated',
+      });
+      changed = true;
+    }
+  }
+
+  return changed;
 }
 
 function buildGroupTimelineSummary(
